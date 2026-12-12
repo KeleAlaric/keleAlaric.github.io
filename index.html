@@ -1,0 +1,1004 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>悬浮 9 格金属方块 · 灰色坐标系</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #d9dde2;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #1d2229;
+  }
+  #bg { position: fixed; inset: 0; z-index: 0; }
+  #gl { position: fixed; inset: 0; z-index: 1; cursor: grab; }
+  #gl.dragging { cursor: grabbing; }
+
+  /* ============ 悬浮图标按钮（点击开合面板） ============ */
+  .fab {
+    position: fixed; top: 18px; left: 18px; z-index: 20;
+    width: 46px; height: 46px; border-radius: 15px;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(145deg, rgba(46,54,68,0.92), rgba(22,26,33,0.92));
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255,255,255,0.16);
+    color: #eef1f6; cursor: pointer;
+    box-shadow: 0 10px 28px rgba(15,20,30,0.4), inset 0 1px 0 rgba(255,255,255,0.1);
+    transition: transform .25s cubic-bezier(.3,1.4,.5,1), box-shadow .25s ease, background .25s ease;
+  }
+  .fab::after {
+    content: ''; position: absolute; inset: -3px; border-radius: 18px;
+    border: 1px solid rgba(122,168,255,0); transition: border-color .3s ease;
+  }
+  .fab:hover { transform: translateY(-2px) rotate(3deg); box-shadow: 0 16px 36px rgba(15,20,30,0.5), 0 0 0 6px rgba(122,168,255,0.08); }
+  .fab:hover::after { border-color: rgba(122,168,255,0.35); }
+  .fab:active { transform: scale(0.93); }
+  .fab svg { width: 22px; height: 22px; display: block; transition: transform .3s ease; }
+  .fab .icon-close { display: none; }
+  body.panel-open .fab .icon-open { display: none; }
+  body.panel-open .fab .icon-close { display: block; }
+  body.panel-open .fab svg { transform: rotate(90deg); }
+
+  /* ============ 控制面板（默认收起，点图标滑出） ============ */
+  .panel {
+    position: fixed; top: 18px; left: 70px; z-index: 10;
+    width: 252px; max-height: calc(100vh - 36px); overflow-y: auto;
+    padding: 18px 18px 14px;
+    background: linear-gradient(160deg, rgba(30,36,46,0.86), rgba(16,19,25,0.86));
+    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 20px; color: #eef1f6;
+    box-shadow: 0 20px 50px rgba(15,20,30,0.42), inset 0 1px 0 rgba(255,255,255,0.08);
+    transform: translateX(-130%);
+    opacity: 0; pointer-events: none;
+    transition: transform .38s cubic-bezier(.22,1.1,.32,1), opacity .26s ease;
+    scrollbar-width: thin;
+  }
+  .panel::before {
+    content: ''; position: absolute; top: 0; left: 12px; right: 12px; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(122,168,255,0.5), transparent);
+  }
+  body.panel-open .panel { transform: translateX(0); opacity: 1; pointer-events: auto; }
+  .panel::-webkit-scrollbar { width: 5px; }
+  .panel::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 3px; }
+
+  .panel h1 {
+    font-size: 15px; font-weight: 700; letter-spacing: .6px;
+    background: linear-gradient(90deg, #fff, #a9c6ff);
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .panel .sub { font-size: 10.5px; color: #8a909c; margin: 5px 0 14px; line-height: 1.55; }
+  .group-title { font-size: 10px; letter-spacing: 1.2px; color: #7c8494; text-transform: uppercase; margin: 14px 0 8px; display: flex; align-items: center; gap: 8px; }
+  .group-title::after { content: ''; flex: 1; height: 1px; background: rgba(255,255,255,0.08); }
+
+  .row { margin-bottom: 12px; }
+  .row label { display: flex; justify-content: space-between; font-size: 11.5px; color: #c6ccd6; margin-bottom: 6px; }
+  .row label span { color: #9dc4ff; font-variant-numeric: tabular-nums; font-weight: 600; }
+  input[type="range"] {
+    width: 100%; height: 4px; appearance: none; -webkit-appearance: none;
+    background: rgba(255,255,255,0.14); border-radius: 4px; outline: none; cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    appearance: none; -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%;
+    background: linear-gradient(135deg, #fff, #9db4d8);
+    border: 1px solid rgba(255,255,255,0.4);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.55);
+    transition: transform .18s ease, box-shadow .18s ease;
+  }
+  input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.15); }
+  input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.25); box-shadow: 0 2px 10px rgba(0,0,0,0.6), 0 0 0 6px rgba(122,168,255,0.18); }
+  .check { display: flex; align-items: center; gap: 9px; font-size: 11.5px; color: #c6ccd6; cursor: pointer; user-select: none; margin-top: 10px; }
+  .check input { accent-color: #7aa7ff; width: 14px; height: 14px; }
+  .btns { display: flex; gap: 10px; margin-top: 14px; }
+  button {
+    position: relative; overflow: hidden; flex: 1; padding: 9px 0; font-size: 11.5px; font-weight: 600; letter-spacing: .4px; color: #eef1f6; cursor: pointer;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.13);
+    border-radius: 12px; transition: transform .2s ease, background .2s ease, box-shadow .2s ease;
+  }
+  button:hover { background: rgba(255,255,255,0.16); transform: translateY(-1px); box-shadow: 0 8px 18px rgba(10,14,22,0.35); }
+  button:active { transform: translateY(0) scale(0.97); }
+  button::after {
+    content: ''; position: absolute; top: 0; left: -80%; width: 50%; height: 100%;
+    background: linear-gradient(100deg, transparent, rgba(255,255,255,0.18), transparent);
+    transform: skewX(-20deg); transition: left .5s ease;
+  }
+  button:hover::after { left: 130%; }
+  button.off { background: linear-gradient(135deg, #46536a, #5d6b84); border-color: transparent; }
+
+  /* 面板打开时子项依次浮入 */
+  @keyframes itemIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  body.panel-open .panel .row,
+  body.panel-open .panel .check,
+  body.panel-open .panel .group-title { animation: itemIn .35s ease both; }
+
+  .hint {
+    position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%);
+    font-size: 11.5px; color: #5e6470; letter-spacing: .6px; z-index: 6; pointer-events: none;
+  }
+
+  .wave-wrap {
+    position: fixed; left: 0; right: 0; bottom: 0; height: 60px; z-index: 5;
+    background: linear-gradient(to top, rgba(203,208,215,0.92), rgba(203,208,215,0));
+    pointer-events: none;
+  }
+  #waveCanvas { width: 100%; height: 100%; display: block; }
+  #levelTag {
+    position: fixed; left: 18px; bottom: 76px; z-index: 6;
+    font-size: 10.5px; color: #59606c; letter-spacing: .8px; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="bg"></canvas>
+
+<!-- 悬浮图标：点击打开面板，再点一次关闭 -->
+<button id="fab" class="fab" aria-label="打开控制面板">
+  <svg class="icon-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+    <line x1="4" y1="7" x2="20" y2="7"/>
+    <circle cx="9" cy="7" r="2.4" fill="#2a2f38" stroke="currentColor"/>
+    <line x1="4" y1="12" x2="20" y2="12"/>
+    <circle cx="15" cy="12" r="2.4" fill="#2a2f38" stroke="currentColor"/>
+    <line x1="4" y1="17" x2="20" y2="17"/>
+    <circle cx="7" cy="17" r="2.4" fill="#2a2f38" stroke="currentColor"/>
+  </svg>
+  <svg class="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+    <line x1="6" y1="6" x2="18" y2="18"/>
+    <line x1="18" y1="6" x2="6" y2="18"/>
+  </svg>
+</button>
+
+<div class="panel" id="panel">
+  <h1>悬浮 9 格方块</h1>
+  <div class="sub">灰色坐标背景恒定不动 · 拖拽任意方向转方块 · 滚轮只缩放方块</div>
+
+  <div class="group-title">材质外观</div>
+  <div class="row">
+    <label>粗糙度 <span id="vRough">0.16</span></label>
+    <input type="range" id="rough" min="0" max="1" step="0.01" value="0.16" />
+  </div>
+  <div class="row">
+    <label>金属度 <span id="vMetal">0.92</span></label>
+    <input type="range" id="metal" min="0" max="1" step="0.01" value="0.92" />
+  </div>
+  <div class="row">
+    <label>反射强度 <span id="vEnv">1.50</span></label>
+    <input type="range" id="env" min="0" max="4" step="0.01" value="1.5" />
+  </div>
+  <div class="row">
+    <label>亮度 <span id="vBright">1.00</span></label>
+    <input type="range" id="bright" min="0.5" max="2" step="0.01" value="1" />
+  </div>
+  <div class="row">
+    <label>表面拉丝 <span id="vBrush">0.45</span></label>
+    <input type="range" id="brush" min="0" max="1" step="0.01" value="0.45" />
+  </div>
+  <div class="row">
+    <label>格缝宽度 <span id="vGap">0.030</span></label>
+    <input type="range" id="gap" min="0" max="0.06" step="0.001" value="0.03" />
+  </div>
+  <div class="row">
+    <label>方块大小 <span id="vScale">1.00×</span></label>
+    <input type="range" id="scale" min="0.35" max="1.8" step="0.01" value="1" />
+  </div>
+
+  <div class="group-title">显示开关</div>
+  <label class="check"><input type="checkbox" id="spin" checked /> 自动旋转</label>
+  <label class="check" style="margin-top:10px;"><input type="checkbox" id="shadow" checked /> 地面阴影</label>
+  <label class="check" style="margin-top:10px;"><input type="checkbox" id="grid" checked /> 半透明网格</label>
+  <label class="check" style="margin-top:10px;"><input type="checkbox" id="echo" checked /> 声控弹棱（缝隙为 0 时禁用）</label>
+
+  <div class="group-title">声控弹棱</div>
+  <div class="row" style="margin-top:12px;">
+    <label>触发灵敏度 <span><span id="vSens">0.16</span> · 电平 <span id="vLevel">0.00</span></span></label>
+    <input type="range" id="sens" min="0.05" max="1.0" step="0.01" value="0.16" />
+  </div>
+  <div class="row">
+    <label>弹出/收缩速度 <span id="vSpeed">1.20</span></label>
+    <input type="range" id="speed" min="0.5" max="2.5" step="0.05" value="1.2" />
+  </div>
+  <div class="row">
+    <label>弹出数量 <span id="vCount">1~3</span></label>
+    <div style="display:flex;gap:10px;">
+      <input type="range" id="countMin" min="1" max="4" step="1" value="1" style="flex:1" />
+      <input type="range" id="countMax" min="1" max="6" step="1" value="3" style="flex:1" />
+    </div>
+  </div>
+  <div class="row">
+    <label>参与面数 <span id="vFaces">6</span></label>
+    <input type="range" id="faces" min="1" max="6" step="1" value="6" />
+  </div>
+  <div class="row">
+    <label>弹出长度 <span id="vLenBase">1.90 格</span></label>
+    <input type="range" id="lenBase" min="0.05" max="3" step="0.05" value="1.9" />
+  </div>
+  <div class="row">
+    <label>长度随机 <span id="vLenRand">0.30</span></label>
+    <input type="range" id="lenRand" min="0" max="1" step="0.01" value="0.3" />
+  </div>
+
+  <div class="row" style="margin-top:12px;">
+    <label>弹出模式</label>
+    <div style="display:flex;gap:14px;margin-top:6px;">
+      <label class="check"><input type="radio" name="mode" value="grow" checked /> 增生（外侧多出）</label>
+      <label class="check"><input type="radio" name="mode" value="pull" /> 抽走（原位留空）</label>
+    </div>
+  </div>
+
+  <div class="btns"><button id="micBtn" class="off">启用麦克风</button></div>
+  <div class="btns"><button id="reset">重置</button></div>
+</div>
+
+<div class="hint">拖拽旋转方块（全方向）· 滚轮缩放方块</div>
+<div id="levelTag">声音波形</div>
+<div class="wave-wrap"><canvas id="waveCanvas"></canvas></div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://fastly.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ===================== 渲染器（透明底，软阴影） ===================== */
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.domElement.id = 'gl';
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xd9dde2, 11, 24);
+
+const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 5.0, 7.6);
+camera.lookAt(0, -0.7, 0);
+
+/* ===================== 固定不变的灰色坐标系背景 ===================== */
+const bgCanvas = document.getElementById('bg');
+const bgCtx = bgCanvas.getContext('2d');
+
+function drawBackground() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+
+  bgCanvas.width = w * dpr;
+  bgCanvas.height = h * dpr;
+  bgCanvas.style.width = w + 'px';
+  bgCanvas.style.height = h + 'px';
+  bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  bgCtx.clearRect(0, 0, w, h);
+
+  const g = bgCtx.createRadialGradient(w * 0.5, h * 0.34, 20, w * 0.5, h * 0.3, Math.max(w, h) * 0.9);
+  g.addColorStop(0, '#eef1f4');
+  g.addColorStop(0.55, '#dee2e7');
+  g.addColorStop(1, '#bfc5cc');
+  bgCtx.fillStyle = g;
+  bgCtx.fillRect(0, 0, w, h);
+}
+drawBackground();
+
+/* ===================== 网格地面 + 软阴影接收面 ===================== */
+const FLOOR_Y = -1.45;
+const GRID_COLOR = 0x7e858f;
+const GRID_SUB = 0xa8afb8;
+const AXIS_COLOR = 0x767e8a;
+
+const grid = new THREE.GridHelper(24, 24, GRID_COLOR, GRID_SUB);
+grid.position.y = FLOOR_Y;
+grid.material.transparent = true;
+grid.material.opacity = 0.4;
+scene.add(grid);
+
+// 只接收阴影的透明平面，让方块在地面投下柔和接触阴影
+const shadowPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(30, 30),
+  new THREE.ShadowMaterial({ opacity: 0.22, color: 0x161c24 })
+);
+shadowPlane.rotation.x = -Math.PI / 2;
+shadowPlane.position.y = FLOOR_Y - 0.002;
+shadowPlane.receiveShadow = true;
+scene.add(shadowPlane);
+
+const lineMat = new THREE.MeshBasicMaterial({ color: AXIS_COLOR });
+const mainLen = 12;
+
+const lineX = new THREE.Mesh(new THREE.BoxGeometry(mainLen, 0.008, 0.014), lineMat);
+lineX.position.set(0, FLOOR_Y + 0.002, 0);
+scene.add(lineX);
+
+const lineZ = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.008, mainLen), lineMat);
+lineZ.position.set(0, FLOOR_Y + 0.002, 0);
+scene.add(lineZ);
+
+const originDot = new THREE.Mesh(
+  new THREE.SphereGeometry(0.035, 16, 16),
+  new THREE.MeshBasicMaterial({ color: AXIS_COLOR })
+);
+originDot.position.set(0, FLOOR_Y + 0.01, 0);
+scene.add(originDot);
+
+/* ===================== 影棚环境贴图（条状高光，金属反射更真实） ===================== */
+function buildStudioEnv() {
+  const env = new THREE.Scene();
+  env.background = new THREE.Color(0xa9afb8);
+
+  const box = (w, h, d, color, x, y, z, rx = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color }));
+    m.position.set(x, y, z);
+    m.rotation.x = rx;
+    env.add(m);
+  };
+
+  // 顶部大面积柔光
+  box(12, 0.2, 12, new THREE.Color(4.4, 4.4, 4.5), 0, 5.0, 0, Math.PI / 2);
+  // 两侧竖向灯条 → 金属侧面拉出长条高光
+  box(0.5, 8, 0.5, new THREE.Color(5.2, 5.2, 5.3), -5.6, 0.4, 1.0);
+  box(0.5, 8, 0.5, new THREE.Color(4.6, 4.6, 4.8), 5.6, 0.4, -1.0);
+  box(0.5, 7, 0.5, new THREE.Color(3.8, 3.9, 4.1), -1.0, 0.4, -5.6);
+  // 暗部墙面
+  box(0.2, 8, 8, new THREE.Color(0.60, 0.61, 0.64), -7.0, 0, 0);
+  box(0.2, 6, 4.5, new THREE.Color(0.53, 0.54, 0.58), 7.0, 0, -1.0);
+  // 底部反弹光
+  box(10, 0.2, 10, new THREE.Color(0.22, 0.23, 0.25), 0, -3.4, 0, Math.PI / 2);
+  // 背景高位反光板
+  box(7, 3.2, 0.2, new THREE.Color(5.2, 5.2, 5.3), -1.6, 1.4, -6.4);
+  box(5, 0.45, 0.2, new THREE.Color(4.3, 4.3, 4.4), 1.8, -0.4, -6.4);
+  box(3.0, 0.2, 0.2, new THREE.Color(3.3, 3.3, 3.4), 0, 2.2, 6.6);
+  // 小高光点
+  box(0.9, 0.9, 0.9, new THREE.Color(9.0, 9.0, 9.2), 2.6, 4.2, 2.8);
+  box(0.9, 0.9, 0.9, new THREE.Color(5.5, 5.5, 5.6), -3.0, 1.0, 4.4);
+  return env;
+}
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+pmrem.compileEquirectangularShader();
+scene.environment = pmrem.fromScene(buildStudioEnv(), 0.04).texture;
+
+/* ===================== 灯光（主光投影 + 冷轮廓 + 暖补光） ===================== */
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+keyLight.position.set(4.5, 7, 4);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.camera.near = 1;
+keyLight.shadow.camera.far = 20;
+keyLight.shadow.camera.left = -5;
+keyLight.shadow.camera.right = 5;
+keyLight.shadow.camera.top = 5;
+keyLight.shadow.camera.bottom = -5;
+keyLight.shadow.radius = 6;
+keyLight.shadow.bias = -0.0004;
+scene.add(keyLight);
+
+const rimLight = new THREE.DirectionalLight(0xd3e0ff, 0.6);
+rimLight.position.set(-5, 3.5, -4);
+scene.add(rimLight);
+
+const fillLight = new THREE.DirectionalLight(0xffe6cd, 0.5);
+fillLight.position.set(-3, 2, 5);
+scene.add(fillLight);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+
+/* ===================== 拉丝纹理：颜色层 + 灰度凹凸层 ===================== */
+function makeBrushedTextures(strength = 0.45) {
+  const S = 512;
+
+  // 颜色层：金属灰底 + 明显横向拉丝
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#b7bec7';
+  ctx.fillRect(0, 0, S, S);
+
+  const img = ctx.getImageData(0, 0, S, S);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (Math.random() - 0.5) * 16;
+    d[i]     = Math.min(255, Math.max(0, d[i] + n));
+    d[i + 1] = Math.min(255, Math.max(0, d[i + 1] + n));
+    d[i + 2] = Math.min(255, Math.max(0, d[i + 2] + n));
+  }
+  ctx.putImageData(img, 0, 0);
+
+  ctx.globalAlpha = 0.34 * strength;
+  for (let i = 0; i < 2400; i++) {
+    const y = Math.random() * S;
+    const x = Math.random() * S;
+    const len = 30 + Math.random() * 160;
+    const g = 110 + Math.random() * 120;
+    ctx.strokeStyle = `rgb(${g | 0},${g | 0},${g | 0})`;
+    ctx.lineWidth = 0.3 + Math.random() * 0.8;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + len, y + (Math.random() - 0.5) * 1.4);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  const map = new THREE.CanvasTexture(c);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(2, 2);
+  map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  // 凹凸层：纯灰度拉丝，强化手感纹路
+  const bc = document.createElement('canvas');
+  bc.width = bc.height = S;
+  const bctx = bc.getContext('2d');
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, S, S);
+  bctx.globalAlpha = 0.55 * strength;
+  for (let i = 0; i < 2800; i++) {
+    const y = Math.random() * S;
+    const x = Math.random() * S;
+    const len = 30 + Math.random() * 170;
+    const g = Math.random() > 0.5 ? 158 : 92;
+    bctx.strokeStyle = `rgb(${g},${g},${g})`;
+    bctx.lineWidth = 0.3 + Math.random() * 0.8;
+    bctx.beginPath();
+    bctx.moveTo(x, y);
+    bctx.lineTo(x + len, y);
+    bctx.stroke();
+  }
+  bctx.globalAlpha = 1;
+
+  const bump = new THREE.CanvasTexture(bc);
+  bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
+  bump.repeat.set(2, 2);
+  bump.anisotropy = renderer.capabilities.getMaxAnisotropy();
+
+  return { map, bump };
+}
+
+let brushed = makeBrushedTextures(0.45);
+
+/* ===================== 材质（物理金属 + 清漆层） ===================== */
+const metalMat = new THREE.MeshPhysicalMaterial({
+  color: 0xb9c1cb,
+  roughness: 0.18,
+  metalness: 0.95,
+  envMapIntensity: 1.5,
+  map: brushed.map,
+  bumpMap: brushed.bump,
+  bumpScale: 0.045,
+  clearcoat: 0.3,
+  clearcoatRoughness: 0.25
+});
+
+/* ===================== 悬浮 9 格方块（尖锐棱角） ===================== */
+const SIZE = 2;
+const N = 3;
+const cell = SIZE / N;
+
+const cube = new THREE.Group();
+cube.position.set(0, 0.75, 0);
+scene.add(cube);
+
+/* ---------- 27 条贯穿排：主体原地不动，触发时在外侧增生多出一块条 ---------- */
+const MAX_DOWN = 0.70;      // 朝下排最大伸出距离，防止增生块钻穿底板
+const STIFF = 34;             // 弹簧刚度
+const DAMP = 9;               // 阻尼（偏临界阻尼，跟手且不晃）
+const BARS = [];
+const hostMeshes = [];        // 主体 27 格（抽出模式按格聚合各排位移）
+const _off = new THREE.Vector3();
+
+function buildBars() {
+  BARS.length = 0;
+  const P = (x, y, z) => new THREE.Vector3(x * cell, y * cell, z * cell);
+  const mk = (nx, ny, nz, base) => BARS.push({ normal: new THREE.Vector3(nx, ny, nz), base, hosts: [], clones: [], level: 0, pendingLevel: 0, dist: 0, vel: 0, cool: 0, delay: 0, retractDelay: 0.08, lenMul: 1 });
+  // 沿 X：正向 +X / 负向 -X
+  for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) mk(1, 0, 0, [P(-1, y, z), P(0, y, z), P(1, y, z)]);
+  for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) mk(-1, 0, 0, [P(-1, y, z), P(0, y, z), P(1, y, z)]);
+  // 沿 Y：正向 +Y / 负向 -Y（朝下，距离受钳制避免穿底板）
+  for (const x of [-1, 0, 1]) for (const z of [-1, 0, 1]) mk(0, 1, 0, [P(x, -1, z), P(x, 0, z), P(x, 1, z)]);
+  for (const x of [-1, 0, 1]) for (const z of [-1, 0, 1]) mk(0, -1, 0, [P(x, -1, z), P(x, 0, z), P(x, 1, z)]);
+  // 沿 Z：正向 +Z / 负向 -Z
+  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) mk(0, 0, 1, [P(x, y, -1), P(x, y, 0), P(x, y, 1)]);
+  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) mk(0, 0, -1, [P(x, y, -1), P(x, y, 0), P(x, y, 1)]);
+}
+buildBars();
+
+// 某格 (x,y,z) 所属的六条排下标（X± / Y± / Z±）
+function barIndicesFor(x, y, z) {
+  return [
+    (y + 1) * 3 + (z + 1),            // X+
+    9 + (y + 1) * 3 + (z + 1),        // X-
+    18 + (x + 1) * 3 + (z + 1),       // Y+
+    27 + (x + 1) * 3 + (z + 1),       // Y-
+    36 + (x + 1) * 3 + (y + 1),       // Z+
+    45 + (x + 1) * 3 + (y + 1),       // Z-
+  ];
+}
+
+let gapClosed = false;   // 格缝接近 0 时禁用增生
+let echoOn = true;       // 声控增生总开关
+let echoCooldown = 0;
+let mode = 'grow';       // grow=增生（主体不动） / pull=抽走（原位留空缺）
+let sens = 0.16;         // 触发阈值；缩回阈值为其 0.55，中间灰区按安静处理
+let speed = 1.2;         // 响应速度（弹簧刚度倍率），越大弹出/缩回越快
+let countMin = 1, countMax = 3;  // 一次随机弹出条数范围
+let faceCount = 6;        // 本次触发参与的方向面数（1~6）
+let lenRand = 0.3;        // 伸出长度随机幅度 0~1
+let lenBase = 1.9;        // 基础弹出长度（格数，0.05~3）
+
+function buildCube(gap) {
+  for (let i = cube.children.length - 1; i >= 0; i--) {
+    const ch = cube.children[i];
+    cube.remove(ch);
+    if (ch.geometry) ch.geometry.dispose();
+  }
+  gapClosed = gap <= 0.004;
+
+  const block = cell - gap;
+  const geo = new THREE.BoxGeometry(block, block, block);
+
+  // 主体 27 格：记录基准位置并归属到各排（抽走模式下沿轴移出）
+  hostMeshes.length = 0;
+  for (let ix = 0; ix < N; ix++) {
+    for (let iy = 0; iy < N; iy++) {
+      for (let iz = 0; iz < N; iz++) {
+        const x = ix - 1, y = iy - 1, z = iz - 1;
+        const m = new THREE.Mesh(geo, metalMat);
+        m.position.set(x * cell, y * cell, z * cell);
+        m.userData.base = m.position.clone();
+        m.userData.barIdx = barIndicesFor(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        cube.add(m);
+        hostMeshes.push(m);
+        for (const bi of m.userData.barIdx) BARS[bi].hosts.push(m);
+      }
+    }
+  }
+
+  // 每条排的增生块：平时隐藏在原位，触发时沿轴线向外多出几块
+  for (const e of BARS) {
+    e.clones = [];
+    e.level = 0; e.pendingLevel = 0; e.dist = 0; e.vel = 0; e.cool = 0; e.delay = 0; e.lenMul = 1; e.retractDelay = 0.08;
+    for (const b of e.base) {
+      const c = new THREE.Mesh(geo, metalMat);
+      c.position.copy(b);
+      c.castShadow = true;
+      c.visible = false;
+      cube.add(c);
+      e.clones.push(c);
+    }
+  }
+
+}
+
+
+buildCube(0.03);
+
+/* ---------- 读取声音：响度（电平）+ 音调（频谱重心）双维度 ---------- */
+let sigSmooth = 0;
+let pitchSmooth = 0.5;
+function readSignal() {
+  let raw = 0, pitch = 0.5;
+  if (micOn && analyser && freqData) {
+    analyser.getByteFrequencyData(freqData);
+    const n = freqData.length;
+    let sum = 0, wsum = 0, max = 0;
+    for (let i = 1; i < n; i++) {
+      const v = freqData[i];
+      sum += v; wsum += v * i;
+      if (v > max) max = v;
+    }
+    const avg = sum / (n - 1) / 255;
+    const peak = max / 255;
+    raw = Math.min(1, avg * 2.2 + peak * 0.3);
+    // 频谱重心：能量集中在高频还是低频，归一化到 0~1 作为音调
+    pitch = sum > 0 ? Math.min(1, Math.max(0, (wsum / sum) / n)) : 0.5;
+  } else {
+    // 未启用麦克风：内置演示节拍（自然起伏的脉冲 + 游走音调）
+    const t = clock.elapsedTime;
+    raw = Math.min(1, Math.max(0, Math.sin(t * 2.2)) * Math.max(0, Math.sin(t * 0.9 + 1.3)) * 0.9);
+    pitch = 0.5 + 0.5 * Math.sin(t * 0.7);
+  }
+  // 噪声门：底噪直接压成 0，避免一直顶住不缩回
+  if (raw < 0.08) raw = 0;
+  // 上升跟手，下降也较快，保证安静后电平能回落归零
+  const k = raw > sigSmooth ? 0.35 : 0.35;
+  sigSmooth += (raw - sigSmooth) * k;
+  if (sigSmooth < 0.001) sigSmooth = 0;
+  pitchSmooth += (pitch - pitchSmooth) * 0.3;
+  return { level: sigSmooth, pitch: pitchSmooth, live: micOn };
+}
+
+/* ---------- 声控弹排：弹簧阻尼驱动，触发升级 / 静音逐级缩回 ---------- */
+function updateEdges(dt) {
+  dt = Math.min(dt, 0.05);   // 防止切后台后单帧跳变
+  echoCooldown -= dt;
+  const sig = readSignal();
+  const retract = sens * 0.55;
+  const silent = !echoOn || gapClosed || sig.level < retract;
+
+  const lvTag = $('vLevel');
+  if (lvTag) {
+    lvTag.textContent = sig.level.toFixed(2);
+    lvTag.style.color = sig.level < 0.15 ? '#8a909c' : sig.level < 0.45 ? '#9dc4ff' : '#6fe3cf';
+  }
+
+  for (const e of BARS) {
+    // 延迟弹出：错峰升起，到点才真正抬出
+    if (e.delay > 0) {
+      e.delay -= dt;
+      if (e.delay <= 0) { e.level = e.pendingLevel; e.cool = 0; }
+    }
+    if (e.level > 0) {
+      if (silent) {
+        e.cool += dt;
+        if (e.cool > e.retractDelay) { e.level = 0; e.pendingLevel = 0; e.cool = 0; }  // 各自错峰缩回
+      } else {
+        e.cool = 0;   // 仍有声：停止缩回
+      }
+    }
+    const baseLen = lenBase * cell;
+    let target = (e.level === 1 ? baseLen : e.level === 2 ? baseLen * 1.35 : 0) * e.lenMul;
+    if (e.normal.y < 0) target = Math.min(target, MAX_DOWN);  // 朝下不触底板
+    // 弹簧刚度随速度滑块放大；阻尼保持，跟手且不晃
+    const stiff = STIFF * speed;
+    const accel = (target - e.dist) * stiff - e.vel * DAMP;
+    e.vel += accel * dt;
+    e.dist += e.vel * dt;
+    if (e.normal.y < 0 && e.dist > MAX_DOWN) { e.dist = MAX_DOWN; e.vel = Math.min(0, e.vel); }
+    if (Math.abs(target - e.dist) < 1e-4 && Math.abs(e.vel) < 1e-4) { e.dist = target; e.vel = 0; }
+
+    if (mode === 'grow') {
+      // 增生：克隆块在外侧多出，主体格在循环外统一复位
+      const active = e.dist > 1e-3;
+      for (let i = 0; i < e.clones.length; i++) {
+        const c = e.clones[i];
+        c.visible = active;
+        c.position.copy(e.base[i]).addScaledVector(e.normal, e.dist);
+      }
+    } else {
+      // 抽走：增生块隐藏，主体格在循环外按所属排聚合位移
+      for (const c of e.clones) c.visible = false;
+    }
+  }
+
+  // 主体格定位：增生模式复位原位；抽走模式聚合该格所属各排的抽出位移（长度/随机/速度等配置同样生效）
+  if (mode === 'pull') {
+    for (const m of hostMeshes) {
+      _off.set(0, 0, 0);
+      for (const bi of m.userData.barIdx) _off.addScaledVector(BARS[bi].normal, BARS[bi].dist);
+      m.position.copy(m.userData.base).add(_off);
+    }
+  } else {
+    for (const m of hostMeshes) m.position.copy(m.userData.base);
+  }
+
+  // 声音够大且冷却结束：音调锁定主排（同音同位置），再按面数/数量随机补多条
+  if (!silent && echoCooldown <= 0 && sig.level >= sens) {
+    const targetLevel = sig.level >= 0.55 ? 2 : 1;
+    // 音调 → 主方向 + 主排：相同音调/音色落在同一位置
+    const mainDir = Math.min(5, Math.max(0, Math.round(sig.pitch * 5)));
+    const mainIdx = mainDir * 9 + Math.min(8, Math.round(sig.pitch * 8));
+    // 参与方向：主方向优先，再随机补足到 faceCount 个面
+    const dirs = [mainDir];
+    const rest = [0, 1, 2, 3, 4, 5].filter(d => d !== mainDir);
+    for (let i = rest.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [rest[i], rest[j]] = [rest[j], rest[i]]; }
+    for (let d = 0; d < faceCount - 1 && d < rest.length; d++) dirs.push(rest[d]);
+    const inDir = i => dirs.includes(Math.floor(i / 9));
+
+    const activate = (e) => {
+      e.pendingLevel = targetLevel;
+      e.lenMul = 1 + Math.random() * lenRand * 0.35;            // 长度在基础值~基础值+增量间随机
+      e.retractDelay = 0.08 + Math.random() * 0.18;             // 缩回错峰
+      e.cool = 0;
+      if (e.level === 0 && e.dist > 0.01) {
+        // 回缩途中再次出声：打断缩回，立刻从当前位置重新弹出（不清位移、不从头）
+        e.level = targetLevel; e.pendingLevel = targetLevel; e.delay = 0;
+      } else {
+        e.delay = Math.random() * 0.18;  // 弹出错峰
+      }
+    };
+
+    // 主排优先，保证同音稳定位置
+    activate(BARS[mainIdx]);
+    // 其余在选中面内随机补足到数量范围
+    const lo = Math.min(countMin, countMax), hi = Math.max(countMin, countMax);
+    let count = Math.min(hi, lo + ((Math.random() * (hi - lo + 1)) | 0)) - 1;
+    const candidates = BARS.map((e, i) => ({ e, i })).filter(o => o.e.level < 2 && o.i !== mainIdx && inDir(o.i));
+    for (let k = 0; k < count && candidates.length; k++) {
+      const idx = (Math.random() * candidates.length) | 0;
+      activate(candidates.splice(idx, 1)[0].e);
+    }
+    echoCooldown = 0.12;
+  }
+}
+
+/* ===================== 只有方块变化：拖拽旋转 / 滚轮缩放 ===================== */
+const view = { scale: 1, min: 0.35, max: 1.8 };
+
+function applyScale() {
+  cube.scale.setScalar(view.scale);
+  const label = document.getElementById('vScale');
+  if (label) label.textContent = view.scale.toFixed(2) + '×';
+  const slider = document.getElementById('scale');
+  if (slider && Math.abs(parseFloat(slider.value) - view.scale) > 0.001) slider.value = view.scale;
+}
+
+const glCanvas = renderer.domElement;
+let dragging = false;
+let lastX = 0;
+let lastY = 0;
+const AXIS_Y = new THREE.Vector3(0, 1, 0);
+const AXIS_X = new THREE.Vector3(1, 0, 0);
+const qTmp = new THREE.Quaternion();
+
+glCanvas.addEventListener('pointerdown', (e) => {
+  dragging = true;
+  lastX = e.clientX;
+  lastY = e.clientY;
+  glCanvas.classList.add('dragging');
+  glCanvas.setPointerCapture(e.pointerId);
+});
+
+glCanvas.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX;
+  const dy = e.clientY - lastY;
+  lastX = e.clientX;
+  lastY = e.clientY;
+
+  qTmp.setFromAxisAngle(AXIS_Y, dx * 0.0065);
+  cube.quaternion.premultiply(qTmp);
+  qTmp.setFromAxisAngle(AXIS_X, dy * 0.0065);
+  cube.quaternion.premultiply(qTmp);
+});
+
+function endDrag(e) {
+  dragging = false;
+  glCanvas.classList.remove('dragging');
+  if (e && e.pointerId !== undefined && glCanvas.hasPointerCapture(e.pointerId)) {
+    glCanvas.releasePointerCapture(e.pointerId);
+  }
+}
+glCanvas.addEventListener('pointerup', endDrag);
+glCanvas.addEventListener('pointercancel', endDrag);
+glCanvas.addEventListener('pointerleave', endDrag);
+
+glCanvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const k = Math.exp(-e.deltaY * 0.0012);
+  view.scale = THREE.MathUtils.clamp(view.scale * k, view.min, view.max);
+  applyScale();
+}, { passive: false });
+
+applyScale();
+
+/* ===================== 面板开合：图标点击切换 ===================== */
+const fab = document.getElementById('fab');
+fab.addEventListener('click', () => {
+  const open = document.body.classList.toggle('panel-open');
+  fab.setAttribute('aria-label', open ? '关闭控制面板' : '打开控制面板');
+});
+
+/* ===================== 面板绑定 ===================== */
+const $ = (id) => document.getElementById(id);
+
+function bindRange(id, valId, fmt, apply) {
+  const el = $(id), val = $(valId);
+  const update = () => {
+    const v = parseFloat(el.value);
+    val.textContent = fmt(v);
+    apply(v);
+  };
+  el.addEventListener('input', update);
+  update();
+}
+
+bindRange('rough', 'vRough', v => v.toFixed(2), v => metalMat.roughness = v);
+bindRange('metal', 'vMetal', v => v.toFixed(2), v => metalMat.metalness = v);
+bindRange('env', 'vEnv', v => v.toFixed(2), v => metalMat.envMapIntensity = v);
+bindRange('bright', 'vBright', v => v.toFixed(2), v => renderer.toneMappingExposure = v);
+bindRange('gap', 'vGap', v => v.toFixed(3), v => buildCube(v));
+bindRange('scale', 'vScale', v => v.toFixed(2) + '×', v => { view.scale = v; applyScale(); });
+bindRange('sens', 'vSens', v => v.toFixed(2), v => { sens = v; });
+bindRange('speed', 'vSpeed', v => v.toFixed(2), v => { speed = v; });
+bindRange('faces', 'vFaces', v => v.toFixed(0), v => { faceCount = v; });
+bindRange('lenRand', 'vLenRand', v => v.toFixed(2), v => { lenRand = v; });
+bindRange('lenBase', 'vLenBase', v => v.toFixed(2) + ' 格', v => { lenBase = v; });
+function updCount() {
+  const mn = parseInt($('countMin').value), mx = parseInt($('countMax').value);
+  countMin = mn; countMax = mx;
+  $('vCount').textContent = mn + '~' + mx;
+}
+$('countMin').addEventListener('input', updCount);
+$('countMax').addEventListener('input', updCount);
+updCount();
+
+bindRange('brush', 'vBrush', v => v.toFixed(2), v => {
+  const t = makeBrushedTextures(v);
+  if (metalMat.map) metalMat.map.dispose();
+  if (metalMat.bumpMap) metalMat.bumpMap.dispose();
+  metalMat.map = t.map;
+  metalMat.bumpMap = t.bump;
+  brushed = t;
+  metalMat.needsUpdate = true;
+});
+
+let spin = true;
+$('spin').addEventListener('change', (e) => { spin = e.target.checked; });
+
+$('shadow').addEventListener('change', (e) => {
+  const on = e.target.checked;
+  shadowPlane.visible = on;
+  keyLight.castShadow = on;
+});
+
+$('grid').addEventListener('change', (e) => {
+  const on = e.target.checked;
+  grid.visible = on;
+  lineX.visible = on;
+  lineZ.visible = on;
+  originDot.visible = on;
+});
+
+$('echo').addEventListener('change', (e) => { echoOn = e.target.checked; });
+
+function resetBars() {
+  for (const e of BARS) { e.level = 0; e.pendingLevel = 0; e.dist = 0; e.vel = 0; e.cool = 0; e.delay = 0; e.lenMul = 1; }
+}
+document.querySelectorAll('input[name="mode"]').forEach(r => {
+  r.addEventListener('change', () => { mode = r.value; resetBars(); });
+});
+
+$('reset').addEventListener('click', () => {
+  view.scale = 1;
+  applyScale();
+  cube.quaternion.identity();
+  const defs = { rough: 0.16, metal: 0.92, env: 1.5, bright: 1, brush: 0.45, gap: 0.03, scale: 1, sens: 0.16, speed: 1.2, faces: 6, lenRand: 0.3, lenBase: 1.9, countMin: 1, countMax: 3 };
+  Object.entries(defs).forEach(([id, v]) => {
+    const el = $(id);
+    if (el) { el.value = v; el.dispatchEvent(new Event('input')); }
+  });
+  $('spin').checked = true;
+  spin = true;
+  $('shadow').checked = true;
+  shadowPlane.visible = true;
+  keyLight.castShadow = true;
+  $('grid').checked = true;
+  grid.visible = lineX.visible = lineZ.visible = originDot.visible = true;
+  $('echo').checked = true;
+  echoOn = true;
+  resetBars();
+  document.querySelector('input[name="mode"][value="grow"]').checked = true;
+  mode = 'grow';
+});
+
+/* ===================== 麦克风与底部波形 ===================== */
+const micBtn = $('micBtn');
+const waveCanvas = $('waveCanvas');
+const waveCtx = waveCanvas.getContext('2d');
+
+let audioCtx = null, analyser = null, micStream = null, freqData = null;
+let micOn = false, level = 0;
+
+function sizeWave() {
+  const dpr = window.devicePixelRatio || 1;
+  waveCanvas.width = waveCanvas.clientWidth * dpr;
+  waveCanvas.height = waveCanvas.clientHeight * dpr;
+  waveCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+sizeWave();
+
+micBtn.addEventListener('click', async () => {
+  if (micOn) {
+    if (micStream) micStream.getTracks().forEach(t => t.stop());
+    if (audioCtx) audioCtx.close();
+    micStream = null; audioCtx = null; analyser = null; freqData = null;
+    micOn = false; level = 0; sigSmooth = 0;
+    micBtn.textContent = '启用麦克风';
+    micBtn.classList.add('off');
+    return;
+  }
+
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') await audioCtx.resume();
+    const src = audioCtx.createMediaStreamSource(micStream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.35;
+    src.connect(analyser);
+    freqData = new Uint8Array(analyser.frequencyBinCount);
+    micOn = true; sigSmooth = 0;
+    micBtn.textContent = '关闭麦克风';
+    micBtn.classList.remove('off');
+  } catch (err) {
+    alert('无法获取麦克风：' + err.message);
+  }
+});
+
+function drawWave() {
+  const w = waveCanvas.clientWidth;
+  const h = waveCanvas.clientHeight;
+  waveCtx.clearRect(0, 0, w, h);
+  const baseY = h - 4;
+
+  if (!analyser || !freqData) {
+    waveCtx.strokeStyle = 'rgba(90,98,110,0.45)';
+    waveCtx.lineWidth = 1.5;
+    waveCtx.beginPath();
+    waveCtx.moveTo(0, baseY);
+    waveCtx.lineTo(w, baseY);
+    waveCtx.stroke();
+    return;
+  }
+
+  analyser.getByteFrequencyData(freqData);
+
+  let sum = 0;
+  for (let i = 0; i < freqData.length; i++) sum += freqData[i];
+  const avg = sum / freqData.length / 255;
+  level += (avg - level) * 0.2;
+
+  const bars = 140;
+  const step = Math.floor(freqData.length * 0.62 / bars);
+  const bw = w / bars;
+
+  for (let i = 0; i < bars; i++) {
+    let s = 0;
+    for (let j = 0; j < step; j++) s += freqData[i * step + j];
+    const v = Math.pow(s / step / 255, 1.25);
+    const bh = Math.max(1.2, v * h * 0.92);
+
+    const g = waveCtx.createLinearGradient(0, baseY - bh, 0, baseY);
+    g.addColorStop(0, 'rgba(60,110,255,0.85)');
+    g.addColorStop(1, `rgba(40,60,150,${0.35 + v * 0.4})`);
+    waveCtx.fillStyle = g;
+    waveCtx.fillRect(i * bw, baseY - bh, Math.max(1, bw - 1.2), bh);
+  }
+
+  const meterW = 120 * Math.min(1, level * 2.2);
+  waveCtx.fillStyle = 'rgba(60,110,255,0.75)';
+  waveCtx.fillRect(18, h - 3, meterW, 2);
+}
+
+/* ===================== 循环 ===================== */
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = clock.getDelta();
+
+  if (spin && !dragging) {
+    qTmp.setFromAxisAngle(AXIS_Y, dt * 0.32);
+    cube.quaternion.premultiply(qTmp);
+  }
+
+  cube.position.y = 0.75 + Math.sin(clock.elapsedTime * 0.9) * 0.06;
+
+  drawWave();
+  updateEdges(dt);
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  sizeWave();
+  drawBackground();
+});
+</script>
+</body>
+</html>
