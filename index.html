@@ -226,6 +226,14 @@
     <label>呼吸幅度 <span id="vBreath">0.12</span></label>
     <input type="range" id="breath" min="0" max="0.5" step="0.01" value="0.12" />
   </div>
+  <div class="row">
+    <label>缩回速度 <span id="vRetract">1.45</span></label>
+    <input type="range" id="retractK" min="1.0" max="2.5" step="0.05" value="1.45" />
+  </div>
+  <div class="row">
+    <label>换音灵敏度 <span id="vPitch">0.05</span></label>
+    <input type="range" id="pitchSens" min="0.02" max="0.20" step="0.01" value="0.05" />
+  </div>
 
   <div class="row" style="margin-top:12px;">
     <label>弹出模式</label>
@@ -506,7 +514,7 @@ const _off = new THREE.Vector3();
 function buildBars() {
   BARS.length = 0;
   const P = (x, y, z) => new THREE.Vector3(x * cell, y * cell, z * cell);
-  const mk = (nx, ny, nz, base) => BARS.push({ normal: new THREE.Vector3(nx, ny, nz), base, hosts: [], clones: [], level: 0, pendingLevel: 0, dist: 0, vel: 0, cool: 0, delay: 0, retractDelay: 0.08, lenMul: 1 });
+  const mk = (nx, ny, nz, base) => BARS.push({ normal: new THREE.Vector3(nx, ny, nz), base, hosts: [], clones: [], level: 0, pendingLevel: 0, wait: false, dist: 0, vel: 0, cool: 0, delay: 0, retractDelay: 0.08, lenMul: 1 });
   // 沿 X：正向 +X / 负向 -X
   for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) mk(1, 0, 0, [P(-1, y, z), P(0, y, z), P(1, y, z)]);
   for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) mk(-1, 0, 0, [P(-1, y, z), P(0, y, z), P(1, y, z)]);
@@ -544,6 +552,8 @@ let lenBase = 1.9;        // 基础弹出长度（格数，0.05~3）
 let curLevel = 0;         // 当前平滑电平，供整体律动使用
 let maxPerFace = 3;       // 每个方向面最多同时弹出的排数
 let breath = 0.12;        // 长度呼吸幅度 0~0.5
+let retractK = 1.45;      // 缩回刚度倍率，越大收得越快
+let pitchThresh = 0.05;   // 换音阈值，越小音调稍有变化就切换（越灵敏）
 let lockedPitch = -1;     // 当前锁定的音调；明显换音时缩回旧排、弹新排
 
 function buildCube(gap) {
@@ -579,7 +589,7 @@ function buildCube(gap) {
   // 每条排的增生块：平时隐藏在原位，触发时沿轴线向外多出几块
   for (const e of BARS) {
     e.clones = [];
-    e.level = 0; e.pendingLevel = 0; e.dist = 0; e.vel = 0; e.cool = 0; e.delay = 0; e.lenMul = 1; e.retractDelay = 0.08;
+    e.level = 0; e.pendingLevel = 0; e.wait = false; e.dist = 0; e.vel = 0; e.cool = 0; e.delay = 0; e.lenMul = 1; e.retractDelay = 0.08;
     for (const b of e.base) {
       const c = new THREE.Mesh(geo, metalMat);
       c.position.copy(b);
@@ -624,11 +634,11 @@ function readSignal() {
   if (raw < 0.10) raw = 0;
   // voiceOn 直接看原始频谱：声音/音调一结束立刻为 false，不等平滑电平回落
   const voiceOn = raw > 0.08;
-  // 上升快速跟手，下降也快，安静后电平迅速归零
-  const k = raw > sigSmooth ? 0.85 : 0.5;
+  // 上升快速跟手，下降更快，安静后电平迅速归零
+  const k = raw > sigSmooth ? 0.85 : 0.6;
   sigSmooth += (raw - sigSmooth) * k;
   if (sigSmooth < 0.001) sigSmooth = 0;
-  pitchSmooth += (pitch - pitchSmooth) * 0.45;
+  pitchSmooth += (pitch - pitchSmooth) * 0.6;
   return { level: sigSmooth, pitch: pitchSmooth, live: micOn, voiceOn };
 }
 
@@ -648,30 +658,46 @@ function updateEdges(dt) {
     lvTag.style.color = sig.level < 0.15 ? '#8a909c' : sig.level < 0.45 ? '#9dc4ff' : '#6fe3cf';
   }
 
+  const MAX_LEN = lenBase * cell * 1.9;   // 伸出距离兜底上限，防止发散飞出
+  const VMAX = 6 * cell;                 // 速度兜底上限
   for (const e of BARS) {
+    // 待回位再弹：必须先缩回原位，才重新抬起，避免重复条缩一半被打断弹回去
+    if (e.wait && e.dist <= 0.01) {
+      e.level = e.pendingLevel;
+      e.wait = false;
+      e.cool = 0;
+      e.delay = Math.random() * 0.04;
+    }
     // 延迟弹出：错峰升起，到点才真正抬出
     if (e.delay > 0) {
       e.delay -= dt;
-      if (e.delay <= 0) { e.level = e.pendingLevel; e.cool = 0; }
-    }
-    if (e.level > 0) {
-      if (silent) {
-        e.cool += dt;
-        if (e.cool > e.retractDelay) { e.level = 0; e.pendingLevel = 0; e.cool = 0; }  // 各自错峰缩回
-      } else {
-        e.cool = 0;   // 仍有声：停止缩回
+      if (e.delay <= 0) {
+        // 停声期间不抬起，避免已经安静又被顶出来
+        if (!silent) { e.level = e.pendingLevel; e.cool = 0; }
+        e.delay = 0;
       }
+    }
+    if (silent) {
+      // 声音停/电平回落：完全缩回，清掉所有待弹标记，不卡半路
+      e.level = 0; e.pendingLevel = 0; e.wait = false; e.cool = 0;
+    } else if (e.level > 0) {
+      e.cool = 0;
     }
     const baseLen = lenBase * cell;
     const groove = 1 - breath * (1 - curLevel);  // 长度随音量呼吸，幅度由滑块控制
     let target = (e.level === 1 ? baseLen : e.level === 2 ? baseLen * 1.35 : 0) * e.lenMul * groove;
     if (e.normal.y < 0) target = Math.min(target, MAX_DOWN);  // 朝下不触底板
+    target = Math.max(0, Math.min(target, MAX_LEN));
     // 缩回中刚度提高，回退干脆；阻尼保持，避免回弹晃动
     const retracting = target === 0 && e.dist > 1e-3;
-    const stiff = STIFF * speed * (retracting ? 1.45 : 1);
+    const stiff = STIFF * speed * (retracting ? retractK : 1);
     const accel = (target - e.dist) * stiff - e.vel * DAMP;
     e.vel += accel * dt;
     e.dist += e.vel * dt;
+    // 数值保护：非有限值复位，位移/速度钳制，防止振荡发散错位形成乱纹
+    if (!isFinite(e.dist) || !isFinite(e.vel)) { e.dist = 0; e.vel = 0; }
+    e.dist = Math.max(0, Math.min(e.dist, MAX_LEN));
+    e.vel = Math.max(-VMAX, Math.min(e.vel, VMAX));
     if (e.normal.y < 0 && e.dist > MAX_DOWN) { e.dist = MAX_DOWN; e.vel = Math.min(0, e.vel); }
     if (Math.abs(target - e.dist) < 1e-4 && Math.abs(e.vel) < 1e-4) { e.dist = target; e.vel = 0; }
 
@@ -694,6 +720,7 @@ function updateEdges(dt) {
     for (const m of hostMeshes) {
       _off.set(0, 0, 0);
       for (const bi of m.userData.barIdx) _off.addScaledVector(BARS[bi].normal, BARS[bi].dist);
+      if (_off.length() > MAX_LEN) _off.setLength(MAX_LEN);  // 多排叠加位移钳制，避免拉扯错位
       m.position.copy(m.userData.base).add(_off);
     }
   } else {
@@ -706,11 +733,11 @@ function updateEdges(dt) {
     // 音调 → 主方向 + 主排：相同音调/音色落在同一位置
     const mainDir = Math.min(5, Math.max(0, Math.round(sig.pitch * 5)));
     const mainIdx = mainDir * 9 + Math.min(8, Math.round(sig.pitch * 8));
-    // 换音检测：相对上一次锁定音调偏移超阈值即切换；连续滑音累积偏移也会触发
+    // 换音检测：音调稍有偏移即切换，旧排立即缩回、弹新排
     if (lockedPitch < 0) {
       lockedPitch = sig.pitch;
-    } else if (Math.abs(sig.pitch - lockedPitch) > 0.10) {
-      for (const e of BARS) { e.level = 0; e.pendingLevel = 0; e.cool = 0; }
+    } else if (Math.abs(sig.pitch - lockedPitch) > pitchThresh) {
+      for (const e of BARS) { e.level = 0; e.pendingLevel = 0; e.wait = false; e.cool = 0; }
       lockedPitch = sig.pitch;
     }
     // 统计每个面当前活跃排数，用于每面上限
@@ -732,11 +759,12 @@ function updateEdges(dt) {
       e.lenMul = 1 + Math.random() * lenRand * 0.6;             // 每条长度差异更明显
       e.retractDelay = 0.05 + Math.random() * 0.12;            // 缩回错峰，间隔短、收得快
       e.cool = 0;
-      if (e.level === 0 && e.dist > 0.01) {
-        // 回缩途中再次出声：打断缩回，立刻从当前位置重新弹出（不清位移、不从头）
-        e.level = targetLevel; e.pendingLevel = targetLevel; e.delay = 0;
-      } else {
-        e.delay = Math.random() * 0.10;  // 弹出错峰，间隔短
+      if (e.dist > 0.01) {
+        // 还没回原位：先标记待弹，等完全缩回到位再抬起，不在半路打断
+        e.level = 0; e.wait = true;
+      } else if (!e.wait) {
+        e.level = targetLevel;
+        e.delay = Math.random() * 0.04;  // 弹出错峰，间隔很短
       }
       faceActive[dir]++;
     };
@@ -855,6 +883,8 @@ bindRange('faces', 'vFaces', v => v.toFixed(0), v => { faceCount = v; });
 bindRange('maxFace', 'vMaxFace', v => v.toFixed(0), v => { maxPerFace = v; });
 bindRange('lenRand', 'vLenRand', v => v.toFixed(2), v => { lenRand = v; });
 bindRange('breath', 'vBreath', v => v.toFixed(2), v => { breath = v; });
+bindRange('retractK', 'vRetract', v => v.toFixed(2), v => { retractK = v; });
+bindRange('pitchSens', 'vPitch', v => v.toFixed(2), v => { pitchThresh = v; });
 bindRange('lenBase', 'vLenBase', v => v.toFixed(2) + ' 格', v => { lenBase = v; });
 function updCount() {
   const mn = parseInt($('countMin').value), mx = parseInt($('countMax').value);
@@ -864,7 +894,6 @@ function updCount() {
 }
 $('countMin').addEventListener('input', updCount);
 $('countMax').addEventListener('input', updCount);
-updCount();
 updCount();
 
 bindRange('brush', 'vBrush', v => v.toFixed(2), v => {
@@ -897,7 +926,7 @@ $('grid').addEventListener('change', (e) => {
 $('echo').addEventListener('change', (e) => { echoOn = e.target.checked; });
 
 function resetBars() {
-  for (const e of BARS) { e.level = 0; e.pendingLevel = 0; e.dist = 0; e.vel = 0; e.cool = 0; e.delay = 0; e.lenMul = 1; }
+  for (const e of BARS) { e.level = 0; e.pendingLevel = 0; e.wait = false; e.dist = 0; e.vel = 0; e.cool = 0; e.delay = 0; e.lenMul = 1; }
 }
 document.querySelectorAll('input[name="mode"]').forEach(r => {
   r.addEventListener('change', () => { mode = r.value; resetBars(); });
@@ -1050,4 +1079,3 @@ window.addEventListener('resize', () => {
 </script>
 </body>
 </html>
-<!-- （注：内容由AI生成） -->
