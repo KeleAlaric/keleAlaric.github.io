@@ -610,12 +610,14 @@ function readSignal() {
   }
   // 噪声门：底噪直接压成 0，避免一直顶住不缩回
   if (raw < 0.08) raw = 0;
-  // 上升快速跟手，下降稍快回落，保证识别灵敏、安静后能归零
-  const k = raw > sigSmooth ? 0.6 : 0.3;
+  // voiceOn 直接看原始频谱：声音/音调一结束立刻为 false，不等平滑电平回落
+  const voiceOn = raw > 0.05;
+  // 上升快速跟手，下降也快，安静后电平迅速归零
+  const k = raw > sigSmooth ? 0.6 : 0.55;
   sigSmooth += (raw - sigSmooth) * k;
   if (sigSmooth < 0.001) sigSmooth = 0;
   pitchSmooth += (pitch - pitchSmooth) * 0.45;
-  return { level: sigSmooth, pitch: pitchSmooth, live: micOn };
+  return { level: sigSmooth, pitch: pitchSmooth, live: micOn, voiceOn };
 }
 
 /* ---------- 声控弹排：弹簧阻尼驱动，触发升级 / 静音逐级缩回 ---------- */
@@ -624,7 +626,7 @@ function updateEdges(dt) {
   echoCooldown -= dt;
   const sig = readSignal();
   const retract = sens * 0.55;
-  const silent = !echoOn || gapClosed || sig.level < retract;
+  const silent = !echoOn || gapClosed || !sig.voiceOn || sig.level < retract;
 
   const lvTag = $('vLevel');
   if (lvTag) {
@@ -649,8 +651,9 @@ function updateEdges(dt) {
     const baseLen = lenBase * cell;
     let target = (e.level === 1 ? baseLen : e.level === 2 ? baseLen * 1.35 : 0) * e.lenMul;
     if (e.normal.y < 0) target = Math.min(target, MAX_DOWN);  // 朝下不触底板
-    // 弹簧刚度随速度滑块放大；阻尼保持，跟手且不晃
-    const stiff = STIFF * speed;
+    // 缩回中刚度提高，回退干脆；阻尼保持，避免回弹晃动
+    const retracting = target === 0 && e.dist > 1e-3;
+    const stiff = STIFF * speed * (retracting ? 1.45 : 1);
     const accel = (target - e.dist) * stiff - e.vel * DAMP;
     e.vel += accel * dt;
     e.dist += e.vel * dt;
@@ -698,7 +701,7 @@ function updateEdges(dt) {
     const activate = (e) => {
       e.pendingLevel = targetLevel;
       e.lenMul = 1 + Math.random() * lenRand * 0.6;             // 每条长度差异更明显
-      e.retractDelay = 0.10 + Math.random() * 0.28;            // 缩回错峰，不一起收
+      e.retractDelay = 0.05 + Math.random() * 0.12;            // 缩回错峰，间隔短、收得快
       e.cool = 0;
       if (e.level === 0 && e.dist > 0.01) {
         // 回缩途中再次出声：打断缩回，立刻从当前位置重新弹出（不清位移、不从头）
