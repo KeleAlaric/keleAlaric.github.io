@@ -235,6 +235,64 @@
     <input type="range" id="pitchSens" min="0.02" max="0.20" step="0.01" value="0.05" />
   </div>
 
+  <div class="group-title" style="margin-top:14px;">信号与触发</div>
+  <div class="row">
+    <label>噪声门限 <span id="vGate">0.10</span></label>
+    <input type="range" id="gate" min="0" max="0.30" step="0.01" value="0.10" />
+  </div>
+  <div class="row">
+    <label>缩回阈值比例 <span id="vRetRatio">0.80</span></label>
+    <input type="range" id="retractRatio" min="0.4" max="1.0" step="0.05" value="0.8" />
+  </div>
+  <div class="row">
+    <label>电平上升 <span id="vAtk">0.85</span></label>
+    <input type="range" id="atk" min="0.2" max="1.0" step="0.05" value="0.85" />
+  </div>
+  <div class="row">
+    <label>电平回落 <span id="vDec">0.60</span></label>
+    <input type="range" id="dec" min="0.2" max="1.0" step="0.05" value="0.6" />
+  </div>
+  <div class="row">
+    <label>音调跟踪 <span id="vPitchK">0.60</span></label>
+    <input type="range" id="pitchK" min="0.1" max="1.0" step="0.05" value="0.6" />
+  </div>
+
+  <div class="group-title" style="margin-top:14px;">弹簧与形态</div>
+  <div class="row">
+    <label>基础刚度 <span id="vStiff">34</span></label>
+    <input type="range" id="stiffBase" min="10" max="80" step="1" value="34" />
+  </div>
+  <div class="row">
+    <label>阻尼 <span id="vDamp">9.0</span></label>
+    <input type="range" id="damp" min="2" max="20" step="0.5" value="9" />
+  </div>
+  <div class="row">
+    <label>二级长度倍率 <span id="vLvl2">1.35</span></label>
+    <input type="range" id="lvl2Mul" min="1.0" max="2.0" step="0.05" value="1.35" />
+  </div>
+  <div class="row">
+    <label>朝下伸出 <span id="vMaxDown">0.70</span></label>
+    <input type="range" id="maxDown" min="0" max="1.0" step="0.05" value="0.7" />
+  </div>
+
+  <div class="group-title" style="margin-top:14px;">律动</div>
+  <div class="row">
+    <label>弹跳幅度 <span id="vBounce">0.050</span></label>
+    <input type="range" id="bounceAmp" min="0" max="0.20" step="0.005" value="0.05" />
+  </div>
+  <div class="row">
+    <label>浮动幅度 <span id="vFloat">0.025</span></label>
+    <input type="range" id="floatAmp" min="0" max="0.10" step="0.005" value="0.025" />
+  </div>
+  <div class="row">
+    <label>脉冲缩放 <span id="vPulse">0.015</span></label>
+    <input type="range" id="pulseAmp" min="0" max="0.06" step="0.002" value="0.015" />
+  </div>
+  <div class="row">
+    <label>弹出错峰 <span id="vStagger">0.04</span></label>
+    <input type="range" id="stagger" min="0" max="0.15" step="0.01" value="0.04" />
+  </div>
+
   <div class="row" style="margin-top:12px;">
     <label>弹出模式</label>
     <div style="display:flex;gap:14px;margin-top:6px;">
@@ -504,9 +562,9 @@ cube.position.set(0, 0.75, 0);
 scene.add(cube);
 
 /* ---------- 27 条贯穿排：主体原地不动，触发时在外侧增生多出一块条 ---------- */
-const MAX_DOWN = 0.70;      // 朝下排最大伸出距离，防止增生块钻穿底板
-const STIFF = 34;             // 弹簧刚度
-const DAMP = 9;               // 阻尼（偏临界阻尼，跟手且不晃）
+let maxDown = 0.70;          // 朝下排最大伸出距离，防止增生块钻穿底板
+let stiffBase = 34;          // 弹簧基础刚度
+let damp = 9;                // 阻尼（偏临界阻尼，跟手且不晃）
 const BARS = [];
 const hostMeshes = [];        // 主体 27 格（抽出模式按格聚合各排位移）
 const _off = new THREE.Vector3();
@@ -554,6 +612,18 @@ let maxPerFace = 3;       // 每个方向面最多同时弹出的排数
 let breath = 0.12;        // 长度呼吸幅度 0~0.5
 let retractK = 1.45;      // 缩回刚度倍率，越大收得越快
 let pitchThresh = 0.05;   // 换音阈值，越小音调稍有变化就切换（越灵敏）
+// 信号处理
+let gate = 0.10;          // 噪声门限：低于此电平压成 0
+let atk = 0.85;           // 电平上升平滑（越大跟手越快）
+let dec = 0.60;           // 电平回落平滑（越大收得越快）
+let pitchK = 0.60;         // 音调平滑（越大跟踪越快）
+// 形态 / 律动
+let lvl2Mul = 1.35;       // 二级弹出长度倍率
+let bounceAmp = 0.05;     // 随音量弹跳幅度
+let floatAmp = 0.025;      // 悬浮上下浮动幅度
+let pulseAmp = 0.015;      // 随音量脉冲缩放幅度
+let stagger = 0.04;        // 弹出错峰时长（秒）
+let retractRatio = 0.8;    // 缩回阈值 = 触发阈值 × 此比例
 let lockedPitch = -1;     // 当前锁定的音调；明显换音时缩回旧排、弹新排
 
 function buildCube(gap) {
@@ -631,14 +701,14 @@ function readSignal() {
     pitch = 0.5 + 0.5 * Math.sin(t * 0.7);
   }
   // 噪声门：底噪直接压成 0，避免一直顶住不缩回
-  if (raw < 0.10) raw = 0;
+  if (raw < gate) raw = 0;
   // voiceOn 直接看原始频谱：声音/音调一结束立刻为 false，不等平滑电平回落
-  const voiceOn = raw > 0.08;
-  // 上升快速跟手，下降更快，安静后电平迅速归零
-  const k = raw > sigSmooth ? 0.85 : 0.6;
+  const voiceOn = raw > gate * 0.8;
+  // 上升/回落平滑速度由滑条控制，安静后电平迅速归零
+  const k = raw > sigSmooth ? atk : dec;
   sigSmooth += (raw - sigSmooth) * k;
   if (sigSmooth < 0.001) sigSmooth = 0;
-  pitchSmooth += (pitch - pitchSmooth) * 0.6;
+  pitchSmooth += (pitch - pitchSmooth) * pitchK;
   return { level: sigSmooth, pitch: pitchSmooth, live: micOn, voiceOn };
 }
 
@@ -647,7 +717,7 @@ function updateEdges(dt) {
   dt = Math.min(dt, 0.05);   // 防止切后台后单帧跳变
   echoCooldown -= dt;
   const sig = readSignal();
-  const retract = sens * 0.8;   // 保持门槛抬高：电平稍有回落就进入缩回，形成节拍式缩推
+  const retract = sens * retractRatio;   // 缩回阈值 = 触发阈值 × 比例，电平稍有回落就进入缩回
   const silent = !echoOn || gapClosed || !sig.voiceOn || sig.level < retract;
   if (silent) lockedPitch = -1;
   curLevel = sig.level;
@@ -666,7 +736,7 @@ function updateEdges(dt) {
       e.level = e.pendingLevel;
       e.wait = false;
       e.cool = 0;
-      e.delay = Math.random() * 0.04;
+      e.delay = Math.random() * stagger;
     }
     // 延迟弹出：错峰升起，到点才真正抬出
     if (e.delay > 0) {
@@ -685,20 +755,20 @@ function updateEdges(dt) {
     }
     const baseLen = lenBase * cell;
     const groove = 1 - breath * (1 - curLevel);  // 长度随音量呼吸，幅度由滑块控制
-    let target = (e.level === 1 ? baseLen : e.level === 2 ? baseLen * 1.35 : 0) * e.lenMul * groove;
-    if (e.normal.y < 0) target = Math.min(target, MAX_DOWN);  // 朝下不触底板
+    let target = (e.level === 1 ? baseLen : e.level === 2 ? baseLen * lvl2Mul : 0) * e.lenMul * groove;
+    if (e.normal.y < 0) target = Math.min(target, maxDown);  // 朝下不触底板
     target = Math.max(0, Math.min(target, MAX_LEN));
     // 缩回中刚度提高，回退干脆；阻尼保持，避免回弹晃动
     const retracting = target === 0 && e.dist > 1e-3;
-    const stiff = STIFF * speed * (retracting ? retractK : 1);
-    const accel = (target - e.dist) * stiff - e.vel * DAMP;
+    const stiff = stiffBase * speed * (retracting ? retractK : 1);
+    const accel = (target - e.dist) * stiff - e.vel * damp;
     e.vel += accel * dt;
     e.dist += e.vel * dt;
     // 数值保护：非有限值复位，位移/速度钳制，防止振荡发散错位形成乱纹
     if (!isFinite(e.dist) || !isFinite(e.vel)) { e.dist = 0; e.vel = 0; }
     e.dist = Math.max(0, Math.min(e.dist, MAX_LEN));
     e.vel = Math.max(-VMAX, Math.min(e.vel, VMAX));
-    if (e.normal.y < 0 && e.dist > MAX_DOWN) { e.dist = MAX_DOWN; e.vel = Math.min(0, e.vel); }
+    if (e.normal.y < 0 && e.dist > maxDown) { e.dist = maxDown; e.vel = Math.min(0, e.vel); }
     if (Math.abs(target - e.dist) < 1e-4 && Math.abs(e.vel) < 1e-4) { e.dist = target; e.vel = 0; }
 
     if (mode === 'grow') {
@@ -764,7 +834,7 @@ function updateEdges(dt) {
         e.level = 0; e.wait = true;
       } else if (!e.wait) {
         e.level = targetLevel;
-        e.delay = Math.random() * 0.04;  // 弹出错峰，间隔很短
+        e.delay = Math.random() * stagger;  // 弹出错峰，间隔很短
       }
       faceActive[dir]++;
     };
@@ -854,6 +924,35 @@ fab.addEventListener('click', () => {
 /* ===================== 面板绑定 ===================== */
 const $ = (id) => document.getElementById(id);
 
+/* ---------- 出厂默认值集中表：初始化与一键恢复默认共用 ---------- */
+const DEFAULTS = {
+  rough: 0.16, metal: 0.92, env: 1.5, bright: 1, brush: 0.45, gap: 0.03, scale: 1,
+  sens: 0.24, speed: 1.2, countMin: 1, countMax: 3, faces: 6, maxFace: 3,
+  lenBase: 1.9, lenRand: 0.3, breath: 0.12, retractK: 1.45, pitchSens: 0.05,
+  gate: 0.10, retractRatio: 0.8, atk: 0.85, dec: 0.6, pitchK: 0.6,
+  stiffBase: 34, damp: 9, lvl2Mul: 1.35, maxDown: 0.7,
+  bounceAmp: 0.05, floatAmp: 0.025, pulseAmp: 0.015, stagger: 0.04
+};
+
+// 数据初始化：把所有参数、开关、模式、视角恢复到出厂默认状态
+function initDefaults() {
+  Object.entries(DEFAULTS).forEach(([id, v]) => {
+    const el = $(id);
+    if (el) { el.value = v; el.dispatchEvent(new Event('input')); }
+  });
+  view.scale = 1;
+  applyScale();
+  cube.quaternion.identity();
+  $('spin').checked = true; spin = true;
+  $('shadow').checked = true; shadowPlane.visible = true; keyLight.castShadow = true;
+  $('grid').checked = true;
+  grid.visible = lineX.visible = lineZ.visible = originDot.visible = true;
+  $('echo').checked = true; echoOn = true;
+  document.querySelector('input[name="mode"][value="grow"]').checked = true;
+  mode = 'grow';
+  resetBars();
+}
+
 function paintRange(el) {
   const min = parseFloat(el.min), max = parseFloat(el.max), v = parseFloat(el.value);
   const p = ((v - min) / (max - min)) * 100;
@@ -885,6 +984,19 @@ bindRange('lenRand', 'vLenRand', v => v.toFixed(2), v => { lenRand = v; });
 bindRange('breath', 'vBreath', v => v.toFixed(2), v => { breath = v; });
 bindRange('retractK', 'vRetract', v => v.toFixed(2), v => { retractK = v; });
 bindRange('pitchSens', 'vPitch', v => v.toFixed(2), v => { pitchThresh = v; });
+bindRange('gate', 'vGate', v => v.toFixed(2), v => { gate = v; });
+bindRange('retractRatio', 'vRetRatio', v => v.toFixed(2), v => { retractRatio = v; });
+bindRange('atk', 'vAtk', v => v.toFixed(2), v => { atk = v; });
+bindRange('dec', 'vDec', v => v.toFixed(2), v => { dec = v; });
+bindRange('pitchK', 'vPitchK', v => v.toFixed(2), v => { pitchK = v; });
+bindRange('stiffBase', 'vStiff', v => v.toFixed(0), v => { stiffBase = v; });
+bindRange('damp', 'vDamp', v => v.toFixed(1), v => { damp = v; });
+bindRange('lvl2Mul', 'vLvl2', v => v.toFixed(2), v => { lvl2Mul = v; });
+bindRange('maxDown', 'vMaxDown', v => v.toFixed(2), v => { maxDown = v; });
+bindRange('bounceAmp', 'vBounce', v => v.toFixed(3), v => { bounceAmp = v; });
+bindRange('floatAmp', 'vFloat', v => v.toFixed(3), v => { floatAmp = v; });
+bindRange('pulseAmp', 'vPulse', v => v.toFixed(3), v => { pulseAmp = v; });
+bindRange('stagger', 'vStagger', v => v.toFixed(2), v => { stagger = v; });
 bindRange('lenBase', 'vLenBase', v => v.toFixed(2) + ' 格', v => { lenBase = v; });
 function updCount() {
   const mn = parseInt($('countMin').value), mx = parseInt($('countMax').value);
@@ -932,28 +1044,7 @@ document.querySelectorAll('input[name="mode"]').forEach(r => {
   r.addEventListener('change', () => { mode = r.value; resetBars(); });
 });
 
-$('reset').addEventListener('click', () => {
-  view.scale = 1;
-  applyScale();
-  cube.quaternion.identity();
-  const defs = { rough: 0.16, metal: 0.92, env: 1.5, bright: 1, brush: 0.45, gap: 0.03, scale: 1, sens: 0.24, speed: 1.2, faces: 6, maxFace: 3, lenRand: 0.3, lenBase: 1.9, breath: 0.12, countMin: 1, countMax: 3 };
-  Object.entries(defs).forEach(([id, v]) => {
-    const el = $(id);
-    if (el) { el.value = v; el.dispatchEvent(new Event('input')); }
-  });
-  $('spin').checked = true;
-  spin = true;
-  $('shadow').checked = true;
-  shadowPlane.visible = true;
-  keyLight.castShadow = true;
-  $('grid').checked = true;
-  grid.visible = lineX.visible = lineZ.visible = originDot.visible = true;
-  $('echo').checked = true;
-  echoOn = true;
-  resetBars();
-  document.querySelector('input[name="mode"][value="grow"]').checked = true;
-  mode = 'grow';
-});
+$('reset').addEventListener('click', initDefaults);
 
 /* ===================== 麦克风与底部波形 ===================== */
 const micBtn = $('micBtn');
@@ -1059,14 +1150,15 @@ function animate() {
 
   const t = clock.elapsedTime;
   // 随音量轻微律动：小幅度弹跳 + 极轻脉冲，避免晃眼
-  const bounce = curLevel * 0.05;
-  cube.position.y = 0.75 + Math.sin(t * 0.9) * 0.025 + bounce;
-  cube.scale.setScalar(view.scale * (1 + curLevel * 0.015));
+  const bounce = curLevel * bounceAmp;
+  cube.position.y = 0.75 + Math.sin(t * 0.9) * floatAmp + bounce;
+  cube.scale.setScalar(view.scale * (1 + curLevel * pulseAmp));
 
   drawWave();
   updateEdges(dt);
   renderer.render(scene, camera);
 }
+initDefaults();   // 页面加载即按出厂默认值初始化全部数据
 animate();
 
 window.addEventListener('resize', () => {
