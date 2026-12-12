@@ -192,8 +192,8 @@
 
   <div class="group-title">声控弹棱</div>
   <div class="row" style="margin-top:12px;">
-    <label>触发灵敏度 <span><span id="vSens">0.16</span> · 电平 <span id="vLevel">0.00</span></span></label>
-    <input type="range" id="sens" min="0.05" max="1.0" step="0.01" value="0.16" />
+    <label>触发灵敏度 <span><span id="vSens">0.24</span> · 电平 <span id="vLevel">0.00</span></span></label>
+    <input type="range" id="sens" min="0.05" max="1.0" step="0.01" value="0.24" />
   </div>
   <div class="row">
     <label>弹出/收缩速度 <span id="vSpeed">1.20</span></label>
@@ -211,12 +211,20 @@
     <input type="range" id="faces" min="1" max="6" step="1" value="6" />
   </div>
   <div class="row">
+    <label>每面最多弹出 <span id="vMaxFace">3</span></label>
+    <input type="range" id="maxFace" min="1" max="9" step="1" value="3" />
+  </div>
+  <div class="row">
     <label>弹出长度 <span id="vLenBase">1.90 格</span></label>
     <input type="range" id="lenBase" min="0.05" max="3" step="0.05" value="1.9" />
   </div>
   <div class="row">
     <label>长度随机 <span id="vLenRand">0.30</span></label>
     <input type="range" id="lenRand" min="0" max="1" step="0.01" value="0.3" />
+  </div>
+  <div class="row">
+    <label>呼吸幅度 <span id="vBreath">0.12</span></label>
+    <input type="range" id="breath" min="0" max="0.5" step="0.01" value="0.12" />
   </div>
 
   <div class="row" style="margin-top:12px;">
@@ -527,12 +535,16 @@ let gapClosed = false;   // 格缝接近 0 时禁用增生
 let echoOn = true;       // 声控增生总开关
 let echoCooldown = 0;
 let mode = 'grow';       // grow=增生（主体不动） / pull=抽走（原位留空缺）
-let sens = 0.16;         // 触发阈值；缩回阈值为其 0.55，中间灰区按安静处理
+let sens = 0.24;         // 触发阈值；缩回阈值为其 0.8，中间灰区按安静处理
 let speed = 1.2;         // 响应速度（弹簧刚度倍率），越大弹出/缩回越快
 let countMin = 1, countMax = 3;  // 一次随机弹出条数范围
 let faceCount = 6;        // 本次触发参与的方向面数（1~6）
 let lenRand = 0.3;        // 伸出长度随机幅度 0~1
 let lenBase = 1.9;        // 基础弹出长度（格数，0.05~3）
+let curLevel = 0;         // 当前平滑电平，供整体律动使用
+let maxPerFace = 3;       // 每个方向面最多同时弹出的排数
+let breath = 0.12;        // 长度呼吸幅度 0~0.5
+let lockedPitch = -1;     // 当前锁定的音调；明显换音时缩回旧排、弹新排
 
 function buildCube(gap) {
   for (let i = cube.children.length - 1; i >= 0; i--) {
@@ -599,7 +611,7 @@ function readSignal() {
     }
     const avg = sum / (n - 1) / 255;
     const peak = max / 255;
-    raw = Math.min(1, avg * 2.2 + peak * 0.3);
+    raw = Math.min(1, avg * 1.8 + peak * 0.25);
     // 频谱重心：能量集中在高频还是低频，归一化到 0~1 作为音调
     pitch = sum > 0 ? Math.min(1, Math.max(0, (wsum / sum) / n)) : 0.5;
   } else {
@@ -609,11 +621,11 @@ function readSignal() {
     pitch = 0.5 + 0.5 * Math.sin(t * 0.7);
   }
   // 噪声门：底噪直接压成 0，避免一直顶住不缩回
-  if (raw < 0.08) raw = 0;
+  if (raw < 0.10) raw = 0;
   // voiceOn 直接看原始频谱：声音/音调一结束立刻为 false，不等平滑电平回落
-  const voiceOn = raw > 0.05;
+  const voiceOn = raw > 0.08;
   // 上升快速跟手，下降也快，安静后电平迅速归零
-  const k = raw > sigSmooth ? 0.6 : 0.55;
+  const k = raw > sigSmooth ? 0.85 : 0.5;
   sigSmooth += (raw - sigSmooth) * k;
   if (sigSmooth < 0.001) sigSmooth = 0;
   pitchSmooth += (pitch - pitchSmooth) * 0.45;
@@ -625,8 +637,10 @@ function updateEdges(dt) {
   dt = Math.min(dt, 0.05);   // 防止切后台后单帧跳变
   echoCooldown -= dt;
   const sig = readSignal();
-  const retract = sens * 0.55;
+  const retract = sens * 0.8;   // 保持门槛抬高：电平稍有回落就进入缩回，形成节拍式缩推
   const silent = !echoOn || gapClosed || !sig.voiceOn || sig.level < retract;
+  if (silent) lockedPitch = -1;
+  curLevel = sig.level;
 
   const lvTag = $('vLevel');
   if (lvTag) {
@@ -649,7 +663,8 @@ function updateEdges(dt) {
       }
     }
     const baseLen = lenBase * cell;
-    let target = (e.level === 1 ? baseLen : e.level === 2 ? baseLen * 1.35 : 0) * e.lenMul;
+    const groove = 1 - breath * (1 - curLevel);  // 长度随音量呼吸，幅度由滑块控制
+    let target = (e.level === 1 ? baseLen : e.level === 2 ? baseLen * 1.35 : 0) * e.lenMul * groove;
     if (e.normal.y < 0) target = Math.min(target, MAX_DOWN);  // 朝下不触底板
     // 缩回中刚度提高，回退干脆；阻尼保持，避免回弹晃动
     const retracting = target === 0 && e.dist > 1e-3;
@@ -691,6 +706,20 @@ function updateEdges(dt) {
     // 音调 → 主方向 + 主排：相同音调/音色落在同一位置
     const mainDir = Math.min(5, Math.max(0, Math.round(sig.pitch * 5)));
     const mainIdx = mainDir * 9 + Math.min(8, Math.round(sig.pitch * 8));
+    // 换音检测：相对上一次锁定音调偏移超阈值即切换；连续滑音累积偏移也会触发
+    if (lockedPitch < 0) {
+      lockedPitch = sig.pitch;
+    } else if (Math.abs(sig.pitch - lockedPitch) > 0.10) {
+      for (const e of BARS) { e.level = 0; e.pendingLevel = 0; e.cool = 0; }
+      lockedPitch = sig.pitch;
+    }
+    // 统计每个面当前活跃排数，用于每面上限
+    const faceActive = [0, 0, 0, 0, 0, 0];
+    for (let i = 0; i < BARS.length; i++) {
+      const e = BARS[i];
+      if (e.level > 0 || e.pendingLevel > 0) faceActive[Math.floor(i / 9)]++;
+    }
+    const faceOk = i => faceActive[Math.floor(i / 9)] < maxPerFace;
     // 参与方向：主方向优先，再随机补足到 faceCount 个面
     const dirs = [mainDir];
     const rest = [0, 1, 2, 3, 4, 5].filter(d => d !== mainDir);
@@ -698,7 +727,7 @@ function updateEdges(dt) {
     for (let d = 0; d < faceCount - 1 && d < rest.length; d++) dirs.push(rest[d]);
     const inDir = i => dirs.includes(Math.floor(i / 9));
 
-    const activate = (e) => {
+    const activate = (e, dir) => {
       e.pendingLevel = targetLevel;
       e.lenMul = 1 + Math.random() * lenRand * 0.6;             // 每条长度差异更明显
       e.retractDelay = 0.05 + Math.random() * 0.12;            // 缩回错峰，间隔短、收得快
@@ -707,21 +736,23 @@ function updateEdges(dt) {
         // 回缩途中再次出声：打断缩回，立刻从当前位置重新弹出（不清位移、不从头）
         e.level = targetLevel; e.pendingLevel = targetLevel; e.delay = 0;
       } else {
-        e.delay = Math.random() * 0.30;  // 弹出错峰，不一起出
+        e.delay = Math.random() * 0.10;  // 弹出错峰，间隔短
       }
+      faceActive[dir]++;
     };
 
-    // 主排优先，保证同音稳定位置
-    activate(BARS[mainIdx]);
-    // 其余在选中面内随机补足到数量范围
+    // 主排优先，保证同音稳定位置；所在面已满则跳过
+    if (faceOk(mainIdx)) activate(BARS[mainIdx], mainDir);
+    // 其余在选中面内随机补足到数量范围，且不超每面上限
     const lo = Math.min(countMin, countMax), hi = Math.max(countMin, countMax);
     let count = Math.min(hi, lo + ((Math.random() * (hi - lo + 1)) | 0)) - 1;
-    const candidates = BARS.map((e, i) => ({ e, i })).filter(o => o.e.level < 2 && o.i !== mainIdx && inDir(o.i));
+    const candidates = BARS.map((e, i) => ({ e, i })).filter(o => o.e.level < 2 && o.i !== mainIdx && inDir(o.i) && faceOk(o.i));
     for (let k = 0; k < count && candidates.length; k++) {
       const idx = (Math.random() * candidates.length) | 0;
-      activate(candidates.splice(idx, 1)[0].e);
+      const o = candidates.splice(idx, 1)[0];
+      activate(o.e, Math.floor(o.i / 9));
     }
-    echoCooldown = 0.12;
+    echoCooldown = 0.06;
   }
 }
 
@@ -759,9 +790,9 @@ glCanvas.addEventListener('pointermove', (e) => {
   lastX = e.clientX;
   lastY = e.clientY;
 
-  qTmp.setFromAxisAngle(AXIS_Y, dx * 0.0065);
+  qTmp.setFromAxisAngle(AXIS_Y, dx * 0.009);
   cube.quaternion.premultiply(qTmp);
-  qTmp.setFromAxisAngle(AXIS_X, dy * 0.0065);
+  qTmp.setFromAxisAngle(AXIS_X, dy * 0.009);
   cube.quaternion.premultiply(qTmp);
 });
 
@@ -795,12 +826,18 @@ fab.addEventListener('click', () => {
 /* ===================== 面板绑定 ===================== */
 const $ = (id) => document.getElementById(id);
 
+function paintRange(el) {
+  const min = parseFloat(el.min), max = parseFloat(el.max), v = parseFloat(el.value);
+  const p = ((v - min) / (max - min)) * 100;
+  el.style.background = `linear-gradient(90deg, #7aa7ff ${p}%, rgba(255,255,255,0.14) ${p}%)`;
+}
 function bindRange(id, valId, fmt, apply) {
   const el = $(id), val = $(valId);
   const update = () => {
     const v = parseFloat(el.value);
     val.textContent = fmt(v);
     apply(v);
+    paintRange(el);
   };
   el.addEventListener('input', update);
   update();
@@ -815,15 +852,19 @@ bindRange('scale', 'vScale', v => v.toFixed(2) + '×', v => { view.scale = v; ap
 bindRange('sens', 'vSens', v => v.toFixed(2), v => { sens = v; });
 bindRange('speed', 'vSpeed', v => v.toFixed(2), v => { speed = v; });
 bindRange('faces', 'vFaces', v => v.toFixed(0), v => { faceCount = v; });
+bindRange('maxFace', 'vMaxFace', v => v.toFixed(0), v => { maxPerFace = v; });
 bindRange('lenRand', 'vLenRand', v => v.toFixed(2), v => { lenRand = v; });
+bindRange('breath', 'vBreath', v => v.toFixed(2), v => { breath = v; });
 bindRange('lenBase', 'vLenBase', v => v.toFixed(2) + ' 格', v => { lenBase = v; });
 function updCount() {
   const mn = parseInt($('countMin').value), mx = parseInt($('countMax').value);
   countMin = mn; countMax = mx;
   $('vCount').textContent = mn + '~' + mx;
+  paintRange($('countMin')); paintRange($('countMax'));
 }
 $('countMin').addEventListener('input', updCount);
 $('countMax').addEventListener('input', updCount);
+updCount();
 updCount();
 
 bindRange('brush', 'vBrush', v => v.toFixed(2), v => {
@@ -866,7 +907,7 @@ $('reset').addEventListener('click', () => {
   view.scale = 1;
   applyScale();
   cube.quaternion.identity();
-  const defs = { rough: 0.16, metal: 0.92, env: 1.5, bright: 1, brush: 0.45, gap: 0.03, scale: 1, sens: 0.16, speed: 1.2, faces: 6, lenRand: 0.3, lenBase: 1.9, countMin: 1, countMax: 3 };
+  const defs = { rough: 0.16, metal: 0.92, env: 1.5, bright: 1, brush: 0.45, gap: 0.03, scale: 1, sens: 0.24, speed: 1.2, faces: 6, maxFace: 3, lenRand: 0.3, lenBase: 1.9, breath: 0.12, countMin: 1, countMax: 3 };
   Object.entries(defs).forEach(([id, v]) => {
     const el = $(id);
     if (el) { el.value = v; el.dispatchEvent(new Event('input')); }
@@ -919,7 +960,7 @@ micBtn.addEventListener('click', async () => {
     const src = audioCtx.createMediaStreamSource(micStream);
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 1024;
-    analyser.smoothingTimeConstant = 0.2;
+    analyser.smoothingTimeConstant = 0.12;
     src.connect(analyser);
     freqData = new Uint8Array(analyser.frequencyBinCount);
     micOn = true; sigSmooth = 0;
@@ -987,7 +1028,11 @@ function animate() {
     cube.quaternion.premultiply(qTmp);
   }
 
-  cube.position.y = 0.75 + Math.sin(clock.elapsedTime * 0.9) * 0.06;
+  const t = clock.elapsedTime;
+  // 随音量轻微律动：小幅度弹跳 + 极轻脉冲，避免晃眼
+  const bounce = curLevel * 0.05;
+  cube.position.y = 0.75 + Math.sin(t * 0.9) * 0.025 + bounce;
+  cube.scale.setScalar(view.scale * (1 + curLevel * 0.015));
 
   drawWave();
   updateEdges(dt);
@@ -1005,3 +1050,4 @@ window.addEventListener('resize', () => {
 </script>
 </body>
 </html>
+<!-- （注：内容由AI生成） -->
