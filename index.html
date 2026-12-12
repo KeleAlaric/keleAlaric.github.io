@@ -610,11 +610,11 @@ function readSignal() {
   }
   // 噪声门：底噪直接压成 0，避免一直顶住不缩回
   if (raw < 0.08) raw = 0;
-  // 上升跟手，下降也较快，保证安静后电平能回落归零
-  const k = raw > sigSmooth ? 0.35 : 0.35;
+  // 上升快速跟手，下降稍快回落，保证识别灵敏、安静后能归零
+  const k = raw > sigSmooth ? 0.6 : 0.3;
   sigSmooth += (raw - sigSmooth) * k;
   if (sigSmooth < 0.001) sigSmooth = 0;
-  pitchSmooth += (pitch - pitchSmooth) * 0.3;
+  pitchSmooth += (pitch - pitchSmooth) * 0.45;
   return { level: sigSmooth, pitch: pitchSmooth, live: micOn };
 }
 
@@ -697,14 +697,14 @@ function updateEdges(dt) {
 
     const activate = (e) => {
       e.pendingLevel = targetLevel;
-      e.lenMul = 1 + Math.random() * lenRand * 0.35;            // 长度在基础值~基础值+增量间随机
-      e.retractDelay = 0.08 + Math.random() * 0.18;             // 缩回错峰
+      e.lenMul = 1 + Math.random() * lenRand * 0.6;             // 每条长度差异更明显
+      e.retractDelay = 0.10 + Math.random() * 0.28;            // 缩回错峰，不一起收
       e.cool = 0;
       if (e.level === 0 && e.dist > 0.01) {
         // 回缩途中再次出声：打断缩回，立刻从当前位置重新弹出（不清位移、不从头）
         e.level = targetLevel; e.pendingLevel = targetLevel; e.delay = 0;
       } else {
-        e.delay = Math.random() * 0.18;  // 弹出错峰
+        e.delay = Math.random() * 0.30;  // 弹出错峰，不一起出
       }
     };
 
@@ -916,7 +916,7 @@ micBtn.addEventListener('click', async () => {
     const src = audioCtx.createMediaStreamSource(micStream);
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 1024;
-    analyser.smoothingTimeConstant = 0.35;
+    analyser.smoothingTimeConstant = 0.2;
     src.connect(analyser);
     freqData = new Uint8Array(analyser.frequencyBinCount);
     micOn = true; sigSmooth = 0;
